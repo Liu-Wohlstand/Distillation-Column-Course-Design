@@ -16,12 +16,12 @@ matplotlib.use('TkAgg')
 # ===== 设计参数 ===============================================
 # 根据你的设计要求修改
 Annual_processing_capacity = 160000  # 年处理量 吨/年，需要换算
-work_time = 7000  # 工作时间 小时/年
-t_f =96 # 进料温度 ℃
-wt_f = 0.3  # 进料组成_wt 苯的质量分数
-t_ewflux = 60  # 回流温度 ℃ 如果回流为泡点回流，则输入字符串格式'泡点回流'
+work_time = 8000  # 工作时间 小时/年
+t_f ='泡点进料' # 进料温度 ℃ 如果进料温度为泡点，则输入字符串格式'泡点进料'
+wt_f = 0.1  # 进料组成_wt 苯的质量分数
+t_ewflux = '泡点回流'  # 回流温度 ℃ 如果回流为泡点回流，则输入字符串格式'泡点回流'
 D_wt = 0.98  # 塔顶组成
-F_wt = 0.03  # 塔釜组成≤
+F_wt = 0.015  # 塔釜组成≤
 size = 6  # 图幅
 R_multiplier = 1.5  # 回流比系数（可根据设计调整，通常为1.2~2倍）
 
@@ -177,11 +177,12 @@ def chazhi(T, dic, i='n'):
     return interpolation
 
 
+from scipy.interpolate import InterpolatedUnivariateSpline
+
 def chazhixian(x, y):
-    spline = UnivariateSpline(x, y, s=0.01)
-    xnew = np.linspace(x.min(), x.max(), 300)
-    ynew = spline(xnew)
-    return xnew, ynew
+    spline = InterpolatedUnivariateSpline(x, y, k=3)   # s=0，纯插值
+    xnew = np.linspace(x.min(), x.max(), 3000)         # 300 → 3000
+    return xnew, spline(xnew)
 
 
 def find_interpolation_points(x_target, data_dict, value_index=1):
@@ -226,8 +227,8 @@ M_F = x_F * MA_benzene + (1 - x_F) * MA_toluene
 F_kmol_per_h = F_kg_per_h / M_F
 
 print(f"\n物料流量计算:")
-print(f"年处理量: 60000 t/a")
-print(f"工作时间: 8000 h/a")
+print(f"年处理量: {Annual_processing_capacity} t/a")
+print(f"工作时间: {work_time} h/a")
 print(f"进料质量流量: {F_kg_per_h:.2f} kg/h")
 print(f"进料平均分子量: {M_F:.2f} g/mol")
 print(f"进料摩尔流量: {F_kmol_per_h:.2f} kmol/h")
@@ -237,6 +238,8 @@ tBP_F = chazhi(liao, dic_txy, 1)
 print(f"\n进料组成 {liao:.4f} 摩尔分数下，泡点温度 tBP = {tBP_F:.1f}℃")
 if t_ewflux == '泡点回流':
     t_ewflux=tBP_F
+if tF == '泡点进料':
+    tF=tBP_F
 # 计算进料热状况参数 q
 if tF < tBP_F:  # 冷液进料
     print(f"进料温度 {tF}℃ < 泡点温度 {tBP_F:.1f}℃，为冷液进料")
@@ -259,7 +262,7 @@ if tF < tBP_F:  # 冷液进料
 else:
     q = 1.0  # 饱和液体进料
     print(f"进料温度 ≥ 泡点温度，q = {q}（泡点进料）")
-
+    
 # ===== 强制修正：若进料温度与泡点温度相差极小，直接设为饱和液体进料 =====
 if abs(tF - tBP_F) < 0.1:
     q = 1.0
@@ -465,8 +468,7 @@ def bufenhuiliu_caozuo_zhexian(x_break):
     idx = np.argmin(np.abs(x_caozuo - x_zheqi))
     y_zheqi = y_caozuo[idx]
     # 在平衡线上找对应的x
-    idx2 = np.argmin(np.abs(y - y_zheqi))
-    x_zhezhong = x[idx2]
+    x_zhezhong = np.interp(y_zheqi, y, x)
     # 再回到操作线上找y
     idx3 = np.argmin(np.abs(x_caozuo - x_zhezhong))
     y_zhezhong = y_caozuo[idx3]
@@ -476,8 +478,11 @@ def bufenhuiliu_caozuo_zhexian(x_break):
     return x_break_break, y_zhezhong
 
 
+
+
 def bufenhuiliu_tiliu_zhexian(x_break):
     x_zheqi = x_break
+
     # 在提馏段操作线上找y（线性插值）
     if x_zheqi <= x_intersection and x_zheqi >= ls_XA[3]:
         y_zheqi = ls_XA[3] + (y_intersection - ls_XA[3]) * (x_zheqi - ls_XA[3]) / (x_intersection - ls_XA[3])
@@ -494,6 +499,7 @@ def bufenhuiliu_tiliu_zhexian(x_break):
     x_break_break = x_zhezhong
     plt.plot([x_zhezhong, x_zheqi], [y_zheqi, y_zheqi], color='green')
     plt.plot([x_zhezhong, x_zhezhong], [y_zhezhong, y_zheqi], color='green')
+
     return x_break_break, y_zheqi, y_zhezhong
 
 
@@ -508,19 +514,28 @@ while x_break > x_intersection and js2 < 50:  # 防止无限循环
     stage_positions.append(('精馏段', x_break, y_zhezhong))
     if x_break <= x_intersection:
         break
-
+x_zhezhong_caozuo_jingliu = x_break          # 精馏段最终的 x_zhezhong
+y_zhezhong_caozuo_jingliu = y_zhezhong       # 精馏段最终的 y_zhezhong
 # 记录进料板位置
 feed_stage = js2
 print(f"进料板位置: 第 {feed_stage} 块理论板")
 
 # 进入提馏段
+y_zheqi_first_tiliu = None           # 提馏段第一次循环的 y_zheqi，先占位
+y_zhezhong_tiliu = None
+x_zhezhong_tiliu = None
 while x_break > ls_XA[3] + 0.001 and js2 < 100:  # 容差
     x_break, y_zheqi, y_zhezhong = bufenhuiliu_tiliu_zhexian(x_break)
+    if y_zheqi_first_tiliu is None:     # 第一圈，记一次
+        y_zheqi_first_tiliu = y_zheqi
+    x_zhezhong_tiliu = x_break          # ← 每轮覆盖：函数返回的 x_break 就是该圈 x_zhezhong
+    y_zhezhong_tiliu = y_zhezhong       # ← 每轮覆盖
     js2 += 1
     stage_positions.append(('提馏段', x_break, y_zhezhong))
     if x_break <= ls_XA[3] + 0.001:
         break
-
+plt.plot([x_zhezhong_caozuo_jingliu, x_zhezhong_caozuo_jingliu], [y_zhezhong_caozuo_jingliu, y_zheqi_first_tiliu], color='green')
+plt.plot([x_zhezhong_tiliu, x_zhezhong_tiliu], [y_zhezhong_tiliu,x_zhezhong_tiliu], color='green')
 if js2 >= 100:
     print("警告：可能未收敛到塔釜组成")
 
@@ -1020,7 +1035,7 @@ calculation_results = {
     "t_top": float(t_top),
     "t_bottom": float(t_bottom),
     "t_feed_bubble": float(tBP_F),
-    "t_feed": float(t_f),
+    "t_feed": float(tF),
 
     # 操作参数
     "R_min": float(R_min),
@@ -1048,3 +1063,4 @@ with open('benzene_toluene_results.json', 'w', encoding='utf-8') as f:
 
 print(f"\n计算结果已保存到 benzene_toluene_results.json")
 print("可在下一个程序中使用这些数据")
+

@@ -259,6 +259,7 @@ class TowerAncillaryEquipmentDesign:
         print(f"   采用默认值 K = {K} W/(m²·K) = {K / 1000:.3f} kW/(m²·K)")
 
         # 考虑安全系数
+        Q_W = Q_kW * 1000  # W
         A_calc = Q_W / (K * delta_T_lm)  # m²
         A = A_calc * SAFETY_FACTOR_AREA  # 考虑安全系数
         print(f"\n   Q = {Q_kW:.2f} kW = {Q_W:.0f} W")
